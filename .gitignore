@@ -1,0 +1,21 @@
+# Personal, machine-local harness files — never shipped to teammates
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Claude Code's own auto-memory lives outside the repo (~/.claude/...), but
+# ignore any local transcript/cache droppings just in case
+.claude/*.local.json
+.claude/shell-snapshots/
+.claude/todos/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Secrets — the harness expects these via ${VAR} expansion, not in git
+.env
+.env.*
+!.env.example

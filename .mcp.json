@@ -1,0 +1,23 @@
+{
+  "//": "Project MCP servers, team-shared via git. Claude Code prompts each user to approve these before first use. Secrets come from ${VAR} / ${VAR:-default} expansion (works in command, args, env, url, headers) — never hardcode credentials. Delete the examples you don't need; an empty mcpServers object is a valid file. Prefer scoping a single-consumer server to one agent (mcpServers: in agent frontmatter) over declaring it project-wide here.",
+  "mcpServers": {
+    "db": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@bytebase/dbhub",
+        "--transport",
+        "stdio",
+        "--readonly",
+        "--dsn",
+        "${DB_READONLY_DSN:-postgres://readonly@localhost:5432/app}"
+      ]
+    },
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ${GITHUB_PAT}" }
+    }
+  }
+}

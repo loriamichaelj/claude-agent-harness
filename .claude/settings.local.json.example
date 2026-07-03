@@ -1,0 +1,8 @@
+{
+  "$schema": "https://www.schemastore.org/claude-code-settings.json",
+  "//": "Personal overrides — copy this file to settings.local.json (which is gitignored) and edit. Nothing here ships to teammates. Use it for machine-local permissions, experimental hooks, model preferences, or MCP servers you don't want in the shared .mcp.json.",
+  "permissions": {
+    "allow": []
+  },
+  "env": {}
+}
