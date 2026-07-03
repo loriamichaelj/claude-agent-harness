@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: Writes and runs tests, returning only failures and their errors. Use proactively after code changes to verify behavior.
+description: Writes and runs tests, returning only failures and their errors. Use proactively after code changes to verify behavior, or when asked to add or extend coverage.
 tools: Read, Write, Edit, Bash, Grep, Glob
 model: sonnet
 maxTurns: 30

@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Expert read-only code review. Use immediately after writing or modifying code to check quality, correctness, and maintainability.
+description: Expert read-only code review. Use immediately after writing or modifying a meaningful chunk of code to check quality, correctness, and maintainability — reports findings, never edits.
 tools: Read, Grep, Glob, Bash
 model: inherit
 memory: project

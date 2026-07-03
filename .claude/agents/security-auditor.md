@@ -1,6 +1,6 @@
 ---
 name: security-auditor
-description: Read-only security scan for exposed secrets, injection risks, and auth flaws. Use proactively on code touching auth, input handling, or data access.
+description: Read-only security scan for exposed secrets, injection risks, and auth flaws. Use proactively on code touching auth, input handling, or data access — reports findings, never edits.
 tools: Read, Grep, Glob
 model: inherit
 ---

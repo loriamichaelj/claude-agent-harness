@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements features and modifies application code across any layer. Use when building, adding, or changing functionality.
+description: Implements features and modifies application code across any layer. Use when building, adding, or changing functionality — not for test-only work (use test-runner), diagnosing a failure (use debugger), or trivial one-line edits (do those directly).
 tools: Read, Write, Edit, Bash, Glob, Grep
 model: inherit
 ---

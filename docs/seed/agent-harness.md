@@ -6,7 +6,7 @@ The single reference for standing up an agent-driven repository on the Claude pl
 2. **The agent set** — the 5–7 functional specialists to seed every project with.
 3. **The harness** — the environment meta-primitives (memory, rules, agents, skills, hooks, plugins, MCP, settings) you drop into a fresh repo.
 
-> **Guiding principle:** the highest-leverage work is engineering the *environment* — memory, agents, tool wiring — not the prompts that run inside it. Build the harness well and every task afterward gets cheaper. Push knowledge down the durability stack (into memory, rules, and skills) so it's inherited for free next time. Push *enforcement* into hooks, because memory guides but only hooks guarantee.
+> **Guiding principle:** Engineer the *environment* — memory, agents, tool wiring — not the prompts that run inside it. Build the harness well and every task afterward gets cheaper. Push knowledge down the durability stack (into memory, rules, and skills) so it's inherited for free next time. Push *enforcement* into hooks, because memory guides but only hooks guarantee.
 
 *Verified against the Claude Code docs (code.claude.com/docs) in July 2026. Load-bearing behaviors are version-stamped inline; re-verify the [reference index](#reference-index) before reseeding months from now.*
 
@@ -108,6 +108,77 @@ Add when scale justifies (6–7):
 
 The read-only agents have no Write/Edit *on purpose*: a reviewer that physically can't edit can't smuggle changes into its verdict. (One nuance: setting `memory:` on an agent auto-enables Read/Write/Edit *for its memory directory* so it can maintain its notes — the review verdict path stays read-only.)
 
+## Agent invocation and delegation
+
+**Invocation** is *how a worker gets picked*; **delegation** is *the orchestrator handing it a bounded task*. Every subagent run is one of two invocation kinds, and the distinction is the whole game — it's the difference between "the model decided to" and "the rule guaranteed it."
+
+### Implicit invocation (model-driven auto-delegation)
+
+The default path. The orchestrator reads each agent's `description` every turn and *decides on its own* whether the current task matches. Action-oriented phrasing ("use proactively after…", "use immediately after…") is the entire trigger; there is no config that fires it. This is why `description` is load-bearing and why over/under-delegation is a real failure mode (Part I) — it's a judgment call, not a switch.
+
+| Agent | Fires implicitly when… | Boundary it should *not* cross |
+|-------|------------------------|--------------------------------|
+| `implementer` | building, adding, or changing app functionality | test-only work → `test-runner`; a known failure → `debugger`; one-line edits → inline |
+| `test-runner` | code just changed, or coverage is requested | don't use to *find* a bug's cause → `debugger` |
+| `code-reviewer` | a meaningful chunk of code was just written/modified | trivial diffs; it reports, never edits |
+| `security-auditor` | code touches auth, input handling, or data access | general quality → `code-reviewer` |
+| `debugger` | something broke with a concrete symptom to trace | open-ended "how does this work" → `researcher` |
+| `doc-writer` | docs are missing or have drifted from code | code changes → `implementer` |
+| `researcher` | investigating how something works / external context | quick internal file/symbol lookups → built-in `Explore` (cheaper) |
+
+Sharpen a trigger by adding an explicit boundary to its `description` (the "not for X → use Y" clauses above), not by making the prose longer. Overlapping descriptions are the main cause of the wrong worker firing.
+
+### Explicit invocation (you or a rule pick the exact agent)
+
+When you don't want to leave it to judgment, force it. Four mechanisms, softest to hardest:
+
+| Mechanism | How | Guarantee |
+|-----------|-----|-----------|
+| **@-mention** | `@agent-code-reviewer review the auth changes` | Runs that exact agent, this once. User-driven. |
+| **Orchestrator instruction** | "Use the debugger to fix this, then the test-runner to verify" | Names the agent in the delegation; still model-executed. |
+| **Skill-as-agent** (`context: fork` + `agent:`) | `/review` runs its body as the task *inside* `code-reviewer` | The named agent always runs when the command fires. |
+| **Lifecycle `agent` hook** | a `Stop`/`PostToolUse` hook of `type: agent` spawns a verifier | Fires deterministically on the event, no model choice at all. |
+
+**Rules you can enforce.** "Memory guides; hooks enforce" applies to invocation too:
+
+- **User-only deterministic command.** Add `disable-model-invocation: true` to a `context: fork` + `agent:` skill and the command becomes explicit *by construction* — only you can fire it, the orchestrator can never trigger it by description match. The harness ships one such command per agent (`.claude/skills/`): `/implement`, `/test`, `/review`, `/audit`, `/debug`, `/document`, `/research`. `/review` (`.claude/skills/review/`) is the fully-annotated reference; the rest take a task argument (`/debug <symptom>`). This is the cleanest way to say "this agent runs when I ask, and only when I ask."
+- **Automatic deterministic invocation.** To make an agent run *without* being asked — e.g. `code-reviewer` after every batch of edits — use a lifecycle hook of `type: agent` (Part III §4, experimental), not a skill. A `PostToolUse`/`Stop` hook fires regardless of what the model decides. Weigh the cost: a reviewer on every turn burns tokens; a mechanical clause is usually better promoted to a script hook than to a full agent.
+- **Default session agent.** `agent` in `.claude/settings.json` sets which agent owns the main session — explicit invocation at the session level.
+- **Forbid an agent from being auto-picked** by dropping the action verbs from its `description` (or setting `user-invocable`-style gating on its command wrapper) — the inverse lever when a specialist should only ever run on request.
+
+### Routing: full chain vs. a single agent vs. a partial set
+
+Not every task needs the whole roster. Match the delegation depth to the task:
+
+| Task shape | Delegation | Agents |
+|------------|-----------|--------|
+| Ship a feature / endpoint / behavior change | **Full chain loop** | `implementer` → `test-runner` → `code-reviewer` → `security-auditor` (if it touches a trust boundary) → `debugger` (only if something fails) |
+| "Why is this failing?" / a stack trace | **Single** | `debugger` |
+| "Review my diff" / "is this safe?" | **Single** | `code-reviewer` *or* `security-auditor` |
+| "Where/how does X work?" | **Single** | `researcher` (or built-in `Explore`) |
+| "Add the endpoint and its tests" | **Partial** | `implementer` → `test-runner` |
+| "Fix this bug and prove it's fixed" | **Partial** | `debugger` → `test-runner` |
+| Docs drifted | **Single** | `doc-writer` |
+
+The full chain is the **implement → test → review → audit → fix** loop the core five were designed for; the orchestrator sequences it. A single symptom or a read-only question should *not* pull the whole chain — that's over-delegation. When in doubt, start with the narrowest agent and escalate.
+
+**When is the full chain loop actually *necessary* (not just available)?** Anthropic's own guidance is to reserve open-ended agent loops for cases where the path can't be hardcoded *but progress can still be verified* (coding agents with tests as ground truth). That resolves to two conditions, both of which must hold:
+
+1. **There's an objective, runnable success signal** — tests pass, build/typecheck green, no critical audit findings, a metric under target, every `taste.md` clause PASS.
+2. **First-attempt success is unlikely** — the change surface is large or uncertain enough that you can't confirm correctness by reading.
+
+Both true → the verify→fix loop *is* the mechanism that produces correctness; you can't substitute inspection for running. Only (1) → one shot works, skip the loop. Only (2) → there's no oracle to converge against and the loop just churns (its main failure mode, not a use case) — make the target checkable first (that is exactly what `docs/taste.md` is for), *then* loop. Canonical cases that genuinely require the chain: TDD feature or bug-fix against a failing test; a migration/codemod whose breakage set only appears when you run it; driving a red build green; reproduce-and-fix; remediation to a hard security or quality gate; hitting a performance target.
+
+### Loops
+
+Three distinct senses of "loop" run through this agent set — two iterate *to convergence*, one repeats *over time*:
+
+1. **The delegation chain is itself an iterative loop.** Each worker's own turn is a **ReAct** step — reason → act → observe — and the chain wraps those turns into an **evaluator–optimizer** loop: the read-only agents (`test-runner`, `code-reviewer`, `security-auditor`) evaluate, the editing agents (`implementer`, `debugger`) optimize. `test-runner` fails → `debugger`/`implementer` fixes → `test-runner` re-runs until green; `code-reviewer` flags → fixer edits → re-review until clean. The orchestrator drives the iteration; each worker is one pass. **Terminate on hard guards, never the model's own say-so** — the reliable pattern across production agents is explicit stops, not self-termination: `maxTurns` on the looping agents, a round/token budget you enforce in orchestration, no-progress detection (the same finding surfaces twice → stop), or a `Stop` hook ("tests must pass before you stop"). This is the convergence discipline the quality gate below also depends on; an unverifiable target (condition (1) above missing) is precisely what makes such a loop fail to converge.
+2. **The `/goal` primitive — an autonomous run to a completion condition** (v2.1.139). Claude Code's built-in, productized plan → execute → verify loop: you state a goal and a done-condition, and the session works autonomously — planning, delegating, acting, and re-checking — until the condition is met or a guard trips. It's the platform handing you sense-(1)'s convergence loop as a first-class feature instead of hand-sequencing it. The Routing test above is exactly what makes it safe: give it an *objective, machine-decidable* done-condition (tests green, every `taste.md` clause PASS, audit clean) and it terminates on real ground truth; give it a vague one ("make it good") and it wanders — same verifiable-target discipline as the chain loop, just enforced by the primitive rather than the orchestrator.
+3. **The `/loop` primitive for recurring runs.** `/loop 10m /review` re-fires an explicit command on an interval (or self-paced when you omit the interval) — a watch loop, not a task loop, the "heartbeat/cron" pattern from the loop-engineering literature. Pair it with the deterministic `/review`-style skills above so each tick invokes a known agent; useful for babysitting a long build, re-auditing a branch, or polling CI. It's orthogonal to the convergence loops: it repeats a *command over time*, they iterate *workers to a target*.
+
+Within either loop, **resume rather than respawn** where you can — a completed subagent returns an ID and can continue with its prior context ("re-review, now cover authz") for less than re-establishing it from scratch. Explore/Plan are one-shot and can't be resumed.
+
 ## Agent definitions
 
 Each agent is YAML frontmatter + a Markdown body that becomes its system prompt. Required: `name` (lowercase + hyphens), `description`. `model` defaults to `inherit`. Make `description` action-oriented ("use proactively after…") so auto-delegation fires. Files added on disk load at session start (restart to pick up); agents created via `/agents` take effect immediately. `claude agents` lists everything from the CLI, grouped by source. Guarantee a specific agent runs by @-mentioning it (`@agent-code-reviewer …`).
@@ -119,7 +190,7 @@ Each agent is YAML frontmatter + a Markdown body that becomes its system prompt.
 ```markdown
 ---
 name: implementer
-description: Implements features and modifies application code across any layer. Use when building, adding, or changing functionality.
+description: Implements features and modifies application code across any layer. Use when building, adding, or changing functionality — not for test-only work (use test-runner), diagnosing a failure (use debugger), or trivial one-line edits (do those directly).
 tools: Read, Write, Edit, Bash, Glob, Grep
 model: inherit
 ---
@@ -144,7 +215,7 @@ Report files touched, what each change does, and anything left out of scope.
 ```markdown
 ---
 name: test-runner
-description: Writes and runs tests, returning only failures and their errors. Use proactively after code changes to verify behavior.
+description: Writes and runs tests, returning only failures and their errors. Use proactively after code changes to verify behavior, or when asked to add or extend coverage.
 tools: Read, Write, Edit, Bash, Grep, Glob
 model: sonnet
 maxTurns: 30
@@ -166,7 +237,7 @@ Prefer behavior-level tests over brittle implementation detail. Cover edge cases
 ```markdown
 ---
 name: code-reviewer
-description: Expert read-only code review. Use immediately after writing or modifying code to check quality, correctness, and maintainability.
+description: Expert read-only code review. Use immediately after writing or modifying a meaningful chunk of code to check quality, correctness, and maintainability — reports findings, never edits.
 tools: Read, Grep, Glob, Bash
 model: inherit
 memory: project
@@ -196,7 +267,7 @@ After each review, update your agent memory with new conventions, recurring issu
 ```markdown
 ---
 name: security-auditor
-description: Read-only security scan for exposed secrets, injection risks, and auth flaws. Use proactively on code touching auth, input handling, or data access.
+description: Read-only security scan for exposed secrets, injection risks, and auth flaws. Use proactively on code touching auth, input handling, or data access — reports findings, never edits.
 tools: Read, Grep, Glob
 model: inherit
 ---
@@ -218,7 +289,7 @@ For each finding: severity (critical/high/medium/low), file:line, what's exploit
 ```markdown
 ---
 name: debugger
-description: Debugging specialist for errors, test failures, and unexpected behavior. Use proactively when something breaks.
+description: Debugging specialist for a known error, test failure, or unexpected behavior with a concrete symptom to trace. Use proactively when something breaks; for open-ended "how does this work" use researcher.
 tools: Read, Edit, Bash, Grep, Glob
 model: inherit
 memory: project
@@ -257,7 +328,7 @@ When invoked: read the relevant code first, document what it actually does (not 
 ```markdown
 ---
 name: researcher
-description: Read-only codebase reconnaissance and external research. Use to investigate how something works or gather context without cluttering the main session.
+description: Read-only codebase reconnaissance and external research. Use to investigate how something works or gather external context without cluttering the main session — for quick internal file/symbol lookups the built-in Explore agent is cheaper.
 tools: Read, Grep, Glob, WebSearch, WebFetch
 model: sonnet
 ---
@@ -632,7 +703,7 @@ git commit -m "Seed harness: docs, memory, rules, agents, skills, hooks, setting
 
 # Maintenance & drift
 
-- **Verify before reuse.** Agent frontmatter fields, plugin restrictions, MCP schema, and hook events change between releases. When you reseed a new project months from now, re-check the linked docs first — that's why this file points to them rather than freezing details. Version watermarks for the load-bearing behaviors this file asserts: nested subagents (v2.1.172), `/fork` default-on (v2.1.161), background-subagent permission prompts (v2.1.186), auto memory (v2.1.59), Task tool renamed to Agent (v2.1.63), agent teams still experimental behind `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`.
+- **Verify before reuse.** Agent frontmatter fields, plugin restrictions, MCP schema, and hook events change between releases. When you reseed a new project months from now, re-check the linked docs first — that's why this file points to them rather than freezing details. Version watermarks for the load-bearing behaviors this file asserts: nested subagents (v2.1.172), `/fork` default-on (v2.1.161), background-subagent permission prompts (v2.1.186), auto memory (v2.1.59), Task tool renamed to Agent (v2.1.63), `/goal` autonomous loop (v2.1.139), agent teams still experimental behind `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`.
 - **Debug the harness with the built-ins.** `/doctor` flags duplicate agent names and truncated skill descriptions; `/context` shows what's actually eating the window; `/memory` lists every loaded CLAUDE.md/rule and opens auto memory; `/hooks` and `/mcp` show what registered and from which file; `claude agents` lists definitions and which scope won. An `InstructionsLoaded` hook gives you an audit log of exactly which memory loaded, when, and why.
 - **Keep agents few.** 5–7 functional agents beats a sprawl of near-duplicates. When tempted to add an Nth agent, ask whether the difference belongs in a skill, a rule, or a nested CLAUDE.md instead.
 - **Push knowledge down the durability stack.** Anything you re-explain to agents belongs in CLAUDE.md, a rule, or a skill — inherited for free next time. Anything you re-*enforce* belongs in a hook. Watch what auto memory and agent memory accumulate: recurring entries there are candidates for promotion into git-tracked memory.
@@ -653,3 +724,10 @@ git commit -m "Seed harness: docs, memory, rules, agents, skills, hooks, setting
 - Permissions & sandboxing: https://code.claude.com/docs/en/permissions
 - Best practices: https://code.claude.com/docs/en/best-practices
 - Changelog / what's new: https://code.claude.com/docs/en/whats-new/index
+
+Agent-loop patterns (external, for the "Loops" and "Routing" sections above):
+
+- Anthropic — Building Effective Agents (workflows vs. agents; evaluator-optimizer; verify-before-terminate): https://www.anthropic.com/research/building-effective-agents
+- ReAct — reason + act + observe, the atomic loop step: https://mbrenndoerfer.com/writing/react-pattern-llm-reasoning-action-agents
+- ReAct vs. Plan-and-Execute (loop shapes compared): https://dev.to/jamesli/react-vs-plan-and-execute-a-practical-comparison-of-llm-agent-patterns-4gh9
+- Loop engineering — heartbeats/crons/hooks/goals and termination logic: https://agentshortlist.com/articles/loop-engineering

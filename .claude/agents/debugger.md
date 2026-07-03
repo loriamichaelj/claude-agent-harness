@@ -1,6 +1,6 @@
 ---
 name: debugger
-description: Debugging specialist for errors, test failures, and unexpected behavior. Use proactively when something breaks.
+description: Debugging specialist for a known error, test failure, or unexpected behavior with a concrete symptom to trace. Use proactively when something breaks; for open-ended "how does this work" use researcher.
 tools: Read, Edit, Bash, Grep, Glob
 model: inherit
 memory: project
