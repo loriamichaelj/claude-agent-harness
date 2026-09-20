@@ -2,8 +2,6 @@
 
 A general-purpose scaffold for standing up an **agent-driven repository** on the Claude platform. Clone it, fill in the placeholders, and you start with the whole environment already wired: memory, a functional agent set, rules, skills, hooks, MCP wiring, and settings.
 
-> **Guiding principle:** Engineer the *environment* — memory, agents, tool wiring — not the prompts that run inside it. Build the harness well and every task afterward gets cheaper. Push knowledge down the durability stack (into memory, rules, and skills) so it's inherited for free next time. Push *enforcement* into hooks, because memory guides but only hooks guarantee.
-
 The full rationale — how orchestration and delegation work, the agent set, and every environment primitive — lives in **[`agent-harness.md`](docs/seed/agent-harness.md)**. This README is the quick start; the harness file is the reference.
 
 ---
